@@ -123,6 +123,8 @@ systemctl enable waydroid-container
 %{_bindir}/waydroid
 %{_prefix}/lib/waydroid
 %{_unitdir}/waydroid-container.service
+%{_unitdir}/waydroid-camera-hal.service
+%{_unitdir}/waydroid-container.service.d/50-camera-hal.conf
 %{_datadir}/dbus-1/
 %{_datadir}/applications/
 %{_datadir}/desktop-directories/
