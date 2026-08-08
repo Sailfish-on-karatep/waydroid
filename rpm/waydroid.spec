@@ -74,6 +74,9 @@ make install DESTDIR=%{buildroot} USE_SYSTEMD=0
 install -D -m644 ../config/waydroid-container.service %{buildroot}/%{_unitdir}/waydroid-container.service
 install -D -m644 ../config/waydroid-session.service %{buildroot}/%{_userunitdir}/waydroid-session.service
 install -D -m644 ../config/waydroid.conf %{buildroot}/etc/modules-load.d/waydroid.conf
+install -D -m644 ../config/waydroid-camera-hal.service %{buildroot}/%{_unitdir}/waydroid-camera-hal.service
+install -D -m644 ../config/waydroid-container.service.d/50-camera-hal.conf %{buildroot}/%{_unitdir}/waydroid-container.service.d/50-camera-hal.conf
+install -D -m755 ../config/waydroid-camera-hal.sh %{buildroot}/usr/lib/waydroid/data/scripts/waydroid-camera-hal.sh
 
 # Settings files
 install -D -m644 ../settings/waydroid.json %{buildroot}/usr/share/jolla-settings/entries/waydroid.json
@@ -120,6 +123,8 @@ systemctl enable waydroid-container
 %{_bindir}/waydroid
 %{_prefix}/lib/waydroid
 %{_unitdir}/waydroid-container.service
+%{_unitdir}/waydroid-camera-hal.service
+%{_unitdir}/waydroid-container.service.d/50-camera-hal.conf
 %{_datadir}/dbus-1/
 %{_datadir}/applications/
 %{_datadir}/desktop-directories/
