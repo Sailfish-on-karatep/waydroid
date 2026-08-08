@@ -1,0 +1,73 @@
+diff --git a/tools/helpers/mount.py b/tools/helpers/mount.py
+index 236ff5b..12434b8 100644
+--- a/tools/helpers/mount.py
++++ b/tools/helpers/mount.py
+@@ -1,6 +1,8 @@
+ # Copyright 2021 Oliver Smith
+ # SPDX-License-Identifier: GPL-3.0-or-later
++import logging
+ import os
++import shutil
+ import tools.helpers.run
+ from tools.helpers.version import versiontuple, kernel_version
+ 
+@@ -151,11 +153,59 @@ def mount(args, source, destination, create_folders=True, umount=False,
+     if not ismount(destination):
+         raise RuntimeError("Mount failed: " + source + " -> " + destination)
+ 
++def merge_layer(lower, upper):
++    """
++    Copy a lower layer into the upper layer without clobbering anything that
++    is already there. Used to emulate a stacked lowerdir on kernels that only
++    understand a single one.
++    """
++    for src_dir, dirnames, filenames in os.walk(lower):
++        rel = os.path.relpath(src_dir, lower)
++        dst_dir = upper if rel == "." else os.path.join(upper, rel)
++        os.makedirs(dst_dir, exist_ok=True)
++
++        # os.walk() does not descend into symlinked directories, so copy them
++        # as symlinks rather than leaving them out entirely.
++        for name in list(dirnames):
++            if os.path.islink(os.path.join(src_dir, name)):
++                dirnames.remove(name)
++                filenames.append(name)
++
++        for name in filenames:
++            src = os.path.join(src_dir, name)
++            dst = os.path.join(dst_dir, name)
++            if os.path.lexists(dst):
++                continue
++            if os.path.islink(src):
++                os.symlink(os.readlink(src), dst)
++            else:
++                shutil.copy2(src, dst)
++
++
+ def mount_overlay(args, lower_dirs, destination, upper_dir=None, work_dir=None,
+                   create_folders=True, readonly=True):
+     """
+     Mount an overlay.
+     """
++    lower_dirs = [*lower_dirs]
++
++    # overlayfs only learned to stack several lower layers in 4.0. Before
++    # that lowerdir= holds one path, so "a:b" is looked up verbatim and the
++    # mount fails -- which is why hybris ports on older Android kernels end
++    # up with mount_overlays disabled. Fold the extra lower layers into the
++    # upper layer instead. Precedence is unchanged, because upper outranks
++    # lower just as an earlier lowerdir outranks a later one, and merge_layer()
++    # never overwrites what the upper layer already has.
++    if len(lower_dirs) > 1 and upper_dir and \
++            kernel_version() < versiontuple("4.0"):
++        logging.info("overlayfs on this kernel takes a single lower layer;"
++                     " merging the others into " + upper_dir)
++        os.makedirs(upper_dir, exist_ok=True)
++        for extra in lower_dirs[:-1]:
++            if os.path.isdir(extra):
++                merge_layer(extra, upper_dir)
++        lower_dirs = lower_dirs[-1:]
++
+     dirs = [*lower_dirs]
+     options = ["lowerdir=" + (":".join(lower_dirs))]
+ 

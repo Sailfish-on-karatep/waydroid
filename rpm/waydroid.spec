@@ -1,5 +1,5 @@
 Name:           waydroid
-Version:        1.5.4
+Version:        1.6.3
 Release:        1
 Summary:        Container-based approach to boot a full Android system
 License:        GPLv3
@@ -8,6 +8,7 @@ BuildArch:      noarch
 Source0:        %{name}-%{version}.tar.gz
 Patch0:         0001-disable-user-manager.patch
 Patch1:         0002-Remove-apparmor-reference-in-config_3.patch
+Patch2:         0003-overlayfs-single-lowerdir.patch
 
 BuildRequires:  systemd
 BuildRequires:  desktop-file-utils
