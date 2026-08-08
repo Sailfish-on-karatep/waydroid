@@ -1,0 +1,16 @@
+[Unit]
+# Stage the host's camera HAL into Waydroid's overlay before the container
+# starts. See waydroid-camera-hal.sh for why the rename is needed and why this
+# runs every time rather than shipping a static file.
+Description=Stage the host camera HAL for the Waydroid container
+Before=waydroid-container.service
+Conflicts=shutdown.target actdead.target
+ConditionPathIsDirectory=/var/lib/waydroid
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/waydroid/data/scripts/waydroid-camera-hal.sh
+
+[Install]
+WantedBy=multi-user.target
