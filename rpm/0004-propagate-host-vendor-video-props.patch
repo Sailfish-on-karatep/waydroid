@@ -1,14 +1,39 @@
+diff --git a/tools/config/__init__.py b/tools/config/__init__.py
+index 8fce3be..a51ef01 100644
+--- a/tools/config/__init__.py
++++ b/tools/config/__init__.py
+@@ -38,6 +38,13 @@ defaults = {
+         "/etc/waydroid-extra/images",
+         "/usr/share/waydroid-extra/images",
+     ],
++    # Declares which host vendor property namespaces to copy into the container;
++    # see get_vendor_prop_prefixes() in tools/helpers/lxc.py. Shipped by the
++    # distribution or the device adaptation, first match wins.
++    "vendor_props_paths": [
++        "/etc/waydroid-extra/vendor-props.cfg",
++        "/usr/share/waydroid-extra/vendor-props.cfg",
++    ],
+     "suspend_action": "freeze",
+     "mount_overlays": "True",
+     "auto_adb": "False",
 diff --git a/tools/helpers/lxc.py b/tools/helpers/lxc.py
-index 1b6ff49..e5603f3 100644
+index 1b6ff49..a2f3793 100644
 --- a/tools/helpers/lxc.py
 +++ b/tools/helpers/lxc.py
-@@ -216,6 +216,27 @@ def generate_session_lxc_config(args, session):
+@@ -1,5 +1,6 @@
+ # Copyright 2021 Erfan Abdi
+ # SPDX-License-Identifier: GPL-3.0-or-later
++import configparser
+ import subprocess
+ import os
+ import logging
+@@ -216,6 +217,48 @@ def generate_session_lxc_config(args, session):
      command = ["mv", config_nodes_tmp_path, lxc_path]
      tools.helpers.run.user(args, command)
  
 +# Halium containers mount a *generic* vendor image over /vendor while the
-+# device's real vendor partition stays available elsewhere, so the container
-+# keeps loading the device's own vendor libraries but loses the vendor
++# device's real vendor partition stays rbind-mounted at /vendor_extra, so the
++# container keeps loading the device's own vendor libraries but loses the vendor
 +# properties that tell those libraries what this SoC can actually do.
 +#
 +# For the video codecs that is not cosmetic. On a Qualcomm device whose Venus
@@ -17,27 +42,49 @@ index 1b6ff49..e5603f3 100644
 +# the container the property is missing, the firmware answers every session with
 +# HFI_ERR_SESSION_UNSUPPORTED_PROPERTY, and no video decodes at all.
 +#
-+# Copy the namespaces across verbatim instead of hardcoding values, so each
-+# device keeps whatever its own vendor partition decided. Keep this list narrow:
-+# only namespaces read by vendor libraries the container actually loads from the
-+# host belong here, and anything the container has its own implementation of
-+# (display, gralloc) must not be propagated blindly.
-+HOST_VENDOR_PROP_PREFIXES = (
-+    "vendor.vidc.",     # Qualcomm video codec (libOmxVdec / libOmxVenc) tuning
-+    "vidc.",            # same knobs under their pre-Treble names
-+)
++# Which property namespaces matter is a property of the SoC, not of waydroid, so
++# the list is not hardcoded here. A distribution or device adaptation declares it
++# in waydroid-extra, and this only implements the copying. Values are always
++# taken from the running host, never from this file, so a device keeps whatever
++# its own vendor partition decided.
++#
++#   # /etc/waydroid-extra/vendor-props.cfg
++#   [host_props]
++#   propagate_prefixes = vendor.vidc., vidc.
++#
++# Keep such a list narrow: only namespaces read by vendor libraries the container
++# actually loads from the host belong in it, and anything the container has its
++# own implementation of (display, gralloc) must not be propagated blindly.
++def get_vendor_prop_prefixes(args):
++    for path in tools.config.defaults["vendor_props_paths"]:
++        if not os.path.isfile(path):
++            continue
++        cfg = configparser.ConfigParser()
++        try:
++            cfg.read(path)
++            raw = cfg.get("host_props", "propagate_prefixes", fallback="")
++        except configparser.Error as e:
++            logging.warning("Ignoring malformed %s: %s", path, e)
++            return []
++        prefixes = [p.strip() for p in raw.split(",") if p.strip()]
++        if prefixes:
++            logging.info("Propagating host vendor properties under %s (from %s)",
++                         ", ".join(prefixes), path)
++        return prefixes
++    return []
 +
  def make_base_props(args):
      def find_hal(hardware):
          hardware_props = [
-@@ -337,6 +358,15 @@ def make_base_props(args):
+@@ -337,6 +380,16 @@ def make_base_props(args):
      if prop_fp != "":
          props.append("ro.build.fingerprint=" + prop_fp)
  
-+    # see HOST_VENDOR_PROP_PREFIXES above
++    # see get_vendor_prop_prefixes() above
 +    if args.vendor_type != "MAINLINE":
++        prefixes = get_vendor_prop_prefixes(args)
 +        for name, value in tools.helpers.props.host_get_prefixed(
-+                args, HOST_VENDOR_PROP_PREFIXES).items():
++                args, prefixes).items():
 +            if not any(p.startswith(name + "=") for p in props):
 +                logging.info("Propagating host vendor property: %s=%s",
 +                             name, value)
