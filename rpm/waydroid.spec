@@ -9,6 +9,7 @@ Source0:        %{name}-%{version}.tar.gz
 Patch0:         0001-disable-user-manager.patch
 Patch1:         0002-Remove-apparmor-reference-in-config_3.patch
 Patch2:         0003-overlayfs-single-lowerdir.patch
+Patch3:         0004-propagate-host-vendor-video-props.patch
 
 BuildRequires:  systemd
 BuildRequires:  desktop-file-utils

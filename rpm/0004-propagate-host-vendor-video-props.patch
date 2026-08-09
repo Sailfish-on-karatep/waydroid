@@ -1,0 +1,86 @@
+diff --git a/tools/helpers/lxc.py b/tools/helpers/lxc.py
+index 1b6ff49..e5603f3 100644
+--- a/tools/helpers/lxc.py
++++ b/tools/helpers/lxc.py
+@@ -216,6 +216,27 @@ def generate_session_lxc_config(args, session):
+     command = ["mv", config_nodes_tmp_path, lxc_path]
+     tools.helpers.run.user(args, command)
+ 
++# Halium containers mount a *generic* vendor image over /vendor while the
++# device's real vendor partition stays available elsewhere, so the container
++# keeps loading the device's own vendor libraries but loses the vendor
++# properties that tell those libraries what this SoC can actually do.
++#
++# For the video codecs that is not cosmetic. On a Qualcomm device whose Venus
++# firmware cannot do a split DPB/OPB, "vendor.vidc.disable.split.mode=1" on the
++# vendor partition is the only thing stopping libOmxVdec from asking for it; in
++# the container the property is missing, the firmware answers every session with
++# HFI_ERR_SESSION_UNSUPPORTED_PROPERTY, and no video decodes at all.
++#
++# Copy the namespaces across verbatim instead of hardcoding values, so each
++# device keeps whatever its own vendor partition decided. Keep this list narrow:
++# only namespaces read by vendor libraries the container actually loads from the
++# host belong here, and anything the container has its own implementation of
++# (display, gralloc) must not be propagated blindly.
++HOST_VENDOR_PROP_PREFIXES = (
++    "vendor.vidc.",     # Qualcomm video codec (libOmxVdec / libOmxVenc) tuning
++    "vidc.",            # same knobs under their pre-Treble names
++)
++
+ def make_base_props(args):
+     def find_hal(hardware):
+         hardware_props = [
+@@ -337,6 +358,15 @@ def make_base_props(args):
+     if prop_fp != "":
+         props.append("ro.build.fingerprint=" + prop_fp)
+ 
++    # see HOST_VENDOR_PROP_PREFIXES above
++    if args.vendor_type != "MAINLINE":
++        for name, value in tools.helpers.props.host_get_prefixed(
++                args, HOST_VENDOR_PROP_PREFIXES).items():
++            if not any(p.startswith(name + "=") for p in props):
++                logging.info("Propagating host vendor property: %s=%s",
++                             name, value)
++                props.append(name + "=" + value)
++
+     # now append/override with values in [properties] section of waydroid.cfg
+     cfg = tools.config.load(args)
+     for k, v in cfg["properties"].items():
+diff --git a/tools/helpers/props.py b/tools/helpers/props.py
+index 18a10e6..117e100 100644
+--- a/tools/helpers/props.py
++++ b/tools/helpers/props.py
+@@ -1,6 +1,7 @@
+ # Copyright 2021 Oliver Smith
+ # SPDX-License-Identifier: GPL-3.0-or-later
+ from shutil import which
++import re
+ import subprocess
+ import logging
+ import tools.helpers.run
+@@ -14,6 +15,25 @@ def host_get(args, prop):
+     else:
+         return ""
+ 
++def host_get_prefixed(args, prefixes):
++    """
++    Return every host property whose name starts with one of `prefixes`, as a
++    dict. `getprop` with no argument lists them as "[name]: [value]".
++    """
++    if which("getprop") is None:
++        return {}
++    listing = subprocess.run(
++        ["getprop"], stdout=subprocess.PIPE).stdout.decode('utf-8')
++    found = {}
++    for line in listing.splitlines():
++        match = re.match(r"^\[([^\]]+)\]: \[(.*)\]$", line)
++        if not match:
++            continue
++        name, value = match.group(1), match.group(2)
++        if value and name.startswith(tuple(prefixes)):
++            found[name] = value
++    return found
++
+ def host_set(args, prop, value):
+     if which("setprop") is not None:
+         command = ["setprop", prop, value]
