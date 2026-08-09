@@ -1,0 +1,70 @@
+diff --git a/tools/actions/session_manager.py b/tools/actions/session_manager.py
+index 4e8426c..ee00096 100644
+--- a/tools/actions/session_manager.py
++++ b/tools/actions/session_manager.py
+@@ -3,9 +3,11 @@
+ import logging
+ import os
+ import signal
++import subprocess
+ import sys
+ import tools.config
+ import tools.helpers.ipc
++from shutil import which
+ from tools import services
+ import dbus
+ import dbus.service
+@@ -37,6 +39,38 @@ def service(args, looper):
+     _session_manager = DbusSessionManager(looper, dbus.SessionBus(), '/SessionManager', args)
+     looper.run()
+ 
++# GNSS is bridged by a helper daemon that registers IGnss on the container's
++# hwbinder and answers it from the host's positioning stack, the same division
++# of labour as waydroid-sensord and sensorfw.
++#
++# It is started here rather than from the container manager because the host
++# side is reached over the *session* bus, and only the session manager runs as
++# the user. Nothing device-specific is passed: the hwbinder node comes from the
++# config waydroid itself wrote.
++_gnss_proc = None
++
++def start_gnss(args):
++    global _gnss_proc
++    if not which("waydroid-gnss"):
++        return
++    cfg = tools.config.load(args)
++    node = "/dev/" + cfg["waydroid"]["hwbinder"]
++    try:
++        _gnss_proc = subprocess.Popen(["waydroid-gnss", node])
++        logging.info("Started waydroid-gnss on " + node)
++    except Exception as e:
++        logging.warning("Failed to start waydroid-gnss: %s", e)
++
++def stop_gnss(args):
++    global _gnss_proc
++    if _gnss_proc:
++        try:
++            _gnss_proc.terminate()
++            _gnss_proc.wait(timeout=5)
++        except Exception as e:
++            logging.debug("waydroid-gnss did not stop cleanly: %s", e)
++        _gnss_proc = None
++
+ def start(args, unlocked_cb=None, background=True):
+     try:
+         _name = dbus.service.BusName("id.waydro.Session", dbus.SessionBus(), do_not_queue=True)
+@@ -107,12 +141,14 @@ def start(args, unlocked_cb=None, background=True):
+     services.user_manager.start(args, session, unlocked_cb)
+     services.clipboard_manager.start(args)
+     services.notification_manager.start(args, session)
++    start_gnss(args)
+     service(args, mainloop)
+ 
+ def do_stop(args, looper):
+     services.user_manager.stop(args)
+     services.clipboard_manager.stop(args)
+     services.notification_manager.stop(args)
++    stop_gnss(args)
+     looper.quit()
+ 
+ def stop(args):
