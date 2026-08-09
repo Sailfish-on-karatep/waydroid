@@ -10,6 +10,7 @@ Patch0:         0001-disable-user-manager.patch
 Patch1:         0002-Remove-apparmor-reference-in-config_3.patch
 Patch2:         0003-overlayfs-single-lowerdir.patch
 Patch3:         0004-propagate-host-vendor-video-props.patch
+Patch4:         0005-start-waydroid-gnss.patch
 
 BuildRequires:  systemd
 BuildRequires:  desktop-file-utils
