@@ -1,0 +1,113 @@
+diff --git a/tools/actions/container_manager.py b/tools/actions/container_manager.py
+index 6e088bb..f2b4ca7 100644
+--- a/tools/actions/container_manager.py
++++ b/tools/actions/container_manager.py
+@@ -216,6 +216,7 @@ def do_start(args, session):
+     helpers.protocol.set_aidl_version(args)
+ 
+     helpers.lxc.start(args)
++    helpers.lxc.sync_timezone(args)
+     services.hardware_manager.start(args)
+ 
+     args.session = session
+diff --git a/tools/helpers/lxc.py b/tools/helpers/lxc.py
+index 1b6ff49..651dd2b 100644
+--- a/tools/helpers/lxc.py
++++ b/tools/helpers/lxc.py
+@@ -8,6 +8,7 @@ import shutil
+ import signal
+ import stat
+ import sys
++import threading
+ import time
+ import platform
+ import gbinder
+@@ -450,6 +451,88 @@ def android_env_attach_options(args):
+     env = [k + "=" + v for k, v in local_env.items()]
+     return [x for var in env for x in ("--set-var", var)]
+ 
++def run_in_container(args, command):
++    """Run one command inside the running container and return its stdout,
++       or None if it could not be run at all."""
++    attach = ["lxc-attach", "-P", tools.config.defaults["lxc"],
++              "-n", "waydroid", "--clear-env"]
++    attach.extend(android_env_attach_options(args))
++    attach.append("--")
++    attach.extend(command)
++    try:
++        p = subprocess.run(attach, stdout=subprocess.PIPE,
++                           stderr=subprocess.DEVNULL)
++    except OSError as e:
++        logging.debug("Failed to run {} in the container: {}".format(command, e))
++        return None
++    if p.returncode != 0:
++        return None
++    return p.stdout.decode(errors="replace").strip()
++
++# Android keeps its own idea of where it is in persist.sys.timezone, which
++# starts out as GMT and is never told what the host is set to -- so unless the
++# host happens to be on UTC every clock, alarm, calendar entry and log timestamp
++# an app shows is wrong by the host's offset.
++#
++# It cannot be fixed with a build property. The value is a persistent one, so
++# Android stores it in the container's /data and init restores it over anything
++# waydroid.prop says. AlarmManager is the supported way in: it writes the
++# property *and* broadcasts ACTION_TIMEZONE_CHANGED, so processes that have
++# already cached the zone pick the new one up without a restart.
++TIMEZONE_BOOT_TIMEOUT = 180
++
++def host_timezone():
++    """The host's IANA zone name (e.g. "Europe/Helsinki"), or None."""
++    # /etc/localtime is normally a symlink into the zoneinfo database, and the
++    # tail of that path is the name Android wants
++    marker = "/zoneinfo/"
++    path = os.path.realpath("/etc/localtime")
++    if marker in path:
++        name = path.split(marker, 1)[1]
++        if name:
++            return name
++    # Debian and its derivatives also keep the plain name here, which is the
++    # only source left when /etc/localtime is a copy rather than a symlink
++    try:
++        with open("/etc/timezone") as f:
++            return f.read().strip() or None
++    except OSError:
++        return None
++
++def sync_timezone(args):
++    """Give Android the host's timezone, once it has booted far enough to be
++       able to take it. Returns immediately; the waiting happens on a thread."""
++    tz = host_timezone()
++    if not tz:
++        logging.debug("Could not work out the host timezone, "
++                      "leaving Android's alone")
++        return
++
++    def worker():
++        for _ in range(TIMEZONE_BOOT_TIMEOUT):
++            if status(args) != "RUNNING":
++                return
++            if run_in_container(args, ["/system/bin/getprop",
++                                       "sys.boot_completed"]) == "1":
++                break
++            time.sleep(1)
++        else:
++            logging.warning("Android did not finish booting in {} seconds, "
++                            "not setting its timezone"
++                            .format(TIMEZONE_BOOT_TIMEOUT))
++            return
++
++        current = run_in_container(args, ["/system/bin/getprop",
++                                          "persist.sys.timezone"])
++        if current == tz:
++            return
++        logging.info("Setting Android's timezone to {}".format(tz))
++        if run_in_container(args, ["/system/bin/cmd", "alarm",
++                                   "set-timezone", tz]) is None:
++            logging.warning("Failed to set Android's timezone to {}".format(tz))
++
++    threading.Thread(target=worker, daemon=True).start()
++
+ def shell(args):
+     state = status(args)
+     if state == "FROZEN":
