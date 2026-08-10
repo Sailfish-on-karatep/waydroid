@@ -1,0 +1,87 @@
+diff --git a/tools/helpers/images.py b/tools/helpers/images.py
+index 36bd09b..7130c98 100644
+--- a/tools/helpers/images.py
++++ b/tools/helpers/images.py
+@@ -4,6 +4,7 @@ import logging
+ import zipfile
+ import json
+ import hashlib
++import re
+ import shutil
+ import os
+ import tools.config
+@@ -159,11 +160,74 @@ def make_prop(args, cfg, full_props_path):
+             f.write(prop + "\n")
+     os.chmod(full_props_path, 0o644)
+ 
++
++# The GNSS HAL the container should use depends on whether a bridge daemon is
++# installed on the host.
++#
++# waydroid's system image ships /system/etc/hosthals.xml, which patched
++# libhidlbase consults to redirect HIDL getService() for the listed HALs at the
++# *host's* hwbinder. android.hardware.gnss is on that list, so an Android app
++# asking for location drives the host's GNSS HAL directly -- taking it away from
++# whatever owns positioning on the host, since IGnss carries a single callback.
++# That is the "GPS broken after Waydroid was launched" behaviour.
++#
++# When waydroid-gnss is installed the host keeps its own HAL and lends the
++# container position over its native positioning stack instead, so the redirect
++# has to go, and the bridge's HIDL service has to be declared in the VINTF
++# manifest or the framework will not look at it.
++#
++# Both are written straight into the writable layer rather than into `overlay`,
++# so they are regenerated from the current image on every start and cannot go
++# stale against an image update.
++GNSS_VINTF_MANIFEST = """<manifest version="1.0" type="device">
++    <hal format="hidl">
++        <name>android.hardware.gnss</name>
++        <transport>hwbinder</transport>
++        <version>1.0</version>
++        <interface>
++            <name>IGnss</name>
++            <instance>default</instance>
++        </interface>
++    </hal>
++</manifest>
++"""
++
++def setup_gnss_overlay(args):
++    rw = tools.config.defaults["overlay_rw"]
++    hosthals = tools.config.defaults["rootfs"] + "/system/etc/hosthals.xml"
++    hosthals_rw = rw + "/system/etc/hosthals.xml"
++    vintf_rw = rw + "/vendor/etc/vintf/manifest/waydroid-gnss.xml"
++
++    if which("waydroid-gnss") is None:
++        # Leave the image alone; the host redirect is the only GNSS there is.
++        for stale in (hosthals_rw, vintf_rw):
++            with suppress(OSError):
++                os.remove(stale)
++        return
++
++    try:
++        with open(hosthals) as f:
++            original = f.read()
++        stripped, removed = re.subn(
++            r"\s*<hal>\s*<name>android\.hardware\.gnss</name>.*?</hal>",
++            "", original, flags=re.S)
++        if removed:
++            os.makedirs(os.path.dirname(hosthals_rw), exist_ok=True)
++            with open(hosthals_rw, "w") as f:
++                f.write(stripped)
++        os.makedirs(os.path.dirname(vintf_rw), exist_ok=True)
++        with open(vintf_rw, "w") as f:
++            f.write(GNSS_VINTF_MANIFEST)
++        logging.info("Routing container GNSS through waydroid-gnss")
++    except OSError as e:
++        logging.warning("Could not set up the GNSS overlay: %s", e)
++
+ def mount_rootfs(args, images_dir, session):
+     cfg = tools.config.load(args)
+     helpers.mount.mount(args, images_dir + "/system.img",
+                         tools.config.defaults["rootfs"], umount=True)
+     if cfg["waydroid"]["mount_overlays"] == "True":
++        setup_gnss_overlay(args)
+         try:
+             helpers.mount.mount_overlay(args, [tools.config.defaults["overlay"],
+                                                tools.config.defaults["rootfs"]],
