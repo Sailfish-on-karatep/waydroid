@@ -13,6 +13,7 @@ Patch3:         0004-propagate-host-vendor-video-props.patch
 Patch4:         0005-start-waydroid-gnss.patch
 Patch5:         0006-gnss-overlay-setup.patch
 Patch6:         0007-set-android-timezone-from-host.patch
+Patch7:         0008-share-host-media-folders.patch
 
 BuildRequires:  systemd
 BuildRequires:  desktop-file-utils

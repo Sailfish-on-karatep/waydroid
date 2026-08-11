@@ -1,0 +1,118 @@
+diff --git a/tools/config/__init__.py b/tools/config/__init__.py
+index 8fce3be..ee29ecc 100644
+--- a/tools/config/__init__.py
++++ b/tools/config/__init__.py
+@@ -41,6 +41,13 @@ defaults = {
+     "suspend_action": "freeze",
+     "mount_overlays": "True",
+     "auto_adb": "False",
++    # Maps folders in Android's shared storage onto directories in the session
++    # user's home; see get_shared_folders() in tools/helpers/lxc.py. Shipped by
++    # the distribution or the device adaptation, first match wins.
++    "shared_folders_paths": [
++        "/etc/waydroid-extra/shared-folders.cfg",
++        "/usr/share/waydroid-extra/shared-folders.cfg",
++    ],
+     "container_xdg_runtime_dir": "/run/xdg",
+     "container_wayland_display": "wayland-0",
+ }
+diff --git a/tools/helpers/lxc.py b/tools/helpers/lxc.py
+index 1b6ff49..5b5b44d 100644
+--- a/tools/helpers/lxc.py
++++ b/tools/helpers/lxc.py
+@@ -10,6 +10,7 @@ import stat
+ import sys
+ import time
+ import platform
++import pwd
+ import gbinder
+ import tools.config
+ import tools.helpers.run
+@@ -180,6 +181,75 @@ def set_lxc_config(args):
+     # Create empty file
+     Path(os.path.join(lxc_path, "config_session")).touch()
+ 
++# The host and Android each keep their own media directories, in their own
++# trees, so a photo taken on one side is invisible to the other and the user
++# ends up copying files between two galleries on one device. Binding the host's
++# directories into Android's shared storage gives both sides one set of files:
++# Android creates them media_rw:media_rw 0664 and reads the host's 0644 back, so
++# a host user in the media_rw group can use either freely.
++#
++# Which directories those are is a property of the host distribution's home
++# layout, not of waydroid, so the map is not hardcoded here. A distribution or
++# device adaptation declares it in waydroid-extra, first match wins:
++#
++#   # /etc/waydroid-extra/shared-folders.cfg
++#   [shared_folders]
++#   # <folder in Android's shared storage> = <path on the host, taken relative
++#   # to the session user's home unless it starts with a slash>
++#   Pictures = Pictures
++#   Movies   = Videos
++#   Music    = Music
++#   Download = Downloads
++#
++# Whatever Android already had in a shared folder is hidden for as long as the
++# mount is up, so this is meant for the folders a user thinks of as theirs --
++# never for Android/ or anything an app owns.
++def get_shared_folders(args, session):
++    # Imported here so this does not depend on another patch's import
++    import configparser
++
++    try:
++        home = pwd.getpwnam(session["user_name"]).pw_dir
++    except KeyError:
++        logging.warning("No such user " + session["user_name"] +
++                        ", not sharing any folders")
++        return []
++
++    for path in tools.config.defaults["shared_folders_paths"]:
++        if not os.path.isfile(path):
++            continue
++        cfg = configparser.ConfigParser()
++        try:
++            cfg.read(path)
++            entries = list(cfg["shared_folders"].items()) \
++                if cfg.has_section("shared_folders") else []
++        except configparser.Error as e:
++            logging.warning("Ignoring malformed {}: {}".format(path, e))
++            return []
++
++        folders = []
++        for android_name, host_path in entries:
++            # Android's side has to stay inside its shared storage, and the
++            # host's has to be something the session user actually owns -- this
++            # runs as root and mounts into a container
++            if not android_name or "/" in android_name or android_name == "..":
++                logging.warning("Ignoring shared folder with a bad Android "
++                                "name: " + android_name)
++                continue
++            if not os.path.isabs(host_path):
++                host_path = os.path.join(home, host_path)
++            host_path = os.path.normpath(host_path)
++            if not os.path.isdir(host_path):
++                logging.warning("Not sharing " + host_path + ": not a directory")
++                continue
++            if str(os.stat(host_path).st_uid) != session["user_id"]:
++                logging.warning("Not sharing " + host_path +
++                                ": not owned by the session user")
++                continue
++            folders.append((android_name, host_path))
++        return folders
++    return []
++
+ def generate_session_lxc_config(args, session):
+     nodes = []
+     def make_entry(src, dist=None, mnt_type="none", options="rbind,create=file 0 0"):
+@@ -209,6 +279,11 @@ def generate_session_lxc_config(args, session):
+     if not make_entry(session["waydroid_data"], "data", options="rbind 0 0"):
+         raise OSError("Failed to bind userdata")
+ 
++    for android_name, host_path in get_shared_folders(args, session):
++        logging.info("Sharing {} as Android's {}".format(host_path, android_name))
++        make_entry(host_path, "data/media/0/" + android_name,
++                   options="rbind,create=dir 0 0")
++
+     lxc_path = tools.config.defaults["lxc"] + "/waydroid"
+     config_nodes_tmp_path = args.work + "/config_session"
+     with open(config_nodes_tmp_path, "w") as f:
