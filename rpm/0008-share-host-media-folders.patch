@@ -17,18 +17,10 @@ index 8fce3be..ee29ecc 100644
      "container_wayland_display": "wayland-0",
  }
 diff --git a/tools/helpers/lxc.py b/tools/helpers/lxc.py
-index 1b6ff49..5b5b44d 100644
+index 1b6ff49..b191200 100644
 --- a/tools/helpers/lxc.py
 +++ b/tools/helpers/lxc.py
-@@ -10,6 +10,7 @@ import stat
- import sys
- import time
- import platform
-+import pwd
- import gbinder
- import tools.config
- import tools.helpers.run
-@@ -180,6 +181,75 @@ def set_lxc_config(args):
+@@ -180,6 +180,76 @@ def set_lxc_config(args):
      # Create empty file
      Path(os.path.join(lxc_path, "config_session")).touch()
  
@@ -59,10 +51,11 @@ index 1b6ff49..5b5b44d 100644
 +    # Imported here so this does not depend on another patch's import
 +    import configparser
 +
-+    try:
-+        home = pwd.getpwnam(session["user_name"]).pw_dir
-+    except KeyError:
-+        logging.warning("No such user " + session["user_name"] +
++    # expanduser() goes through the password database and hands the name back
++    # unchanged if there is no such user
++    home = os.path.expanduser("~" + session["user_name"])
++    if not os.path.isabs(home):
++        logging.warning("No home directory for " + session["user_name"] +
 +                        ", not sharing any folders")
 +        return []
 +
