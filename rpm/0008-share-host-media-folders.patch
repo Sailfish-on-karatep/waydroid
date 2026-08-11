@@ -17,10 +17,10 @@ index 8fce3be..ee29ecc 100644
      "container_wayland_display": "wayland-0",
  }
 diff --git a/tools/helpers/lxc.py b/tools/helpers/lxc.py
-index 1b6ff49..b191200 100644
+index 1b6ff49..4412411 100644
 --- a/tools/helpers/lxc.py
 +++ b/tools/helpers/lxc.py
-@@ -180,6 +180,76 @@ def set_lxc_config(args):
+@@ -180,6 +180,87 @@ def set_lxc_config(args):
      # Create empty file
      Path(os.path.join(lxc_path, "config_session")).touch()
  
@@ -58,11 +58,16 @@ index 1b6ff49..b191200 100644
 +        logging.warning("No home directory for " + session["user_name"] +
 +                        ", not sharing any folders")
 +        return []
++    home = os.path.realpath(home)
 +
 +    for path in tools.config.defaults["shared_folders_paths"]:
 +        if not os.path.isfile(path):
 +            continue
 +        cfg = configparser.ConfigParser()
++        # Android's folder names are capitalised and configparser lowercases
++        # keys by default, which would give Android a second, empty "movies"
++        # next to its own "Movies"
++        cfg.optionxform = str
 +        try:
 +            cfg.read(path)
 +            entries = list(cfg["shared_folders"].items()) \
@@ -73,22 +78,28 @@ index 1b6ff49..b191200 100644
 +
 +        folders = []
 +        for android_name, host_path in entries:
-+            # Android's side has to stay inside its shared storage, and the
-+            # host's has to be something the session user actually owns -- this
-+            # runs as root and mounts into a container
++            # Android's side has to stay inside its shared storage
 +            if not android_name or "/" in android_name or android_name == "..":
 +                logging.warning("Ignoring shared folder with a bad Android "
 +                                "name: " + android_name)
 +                continue
 +            if not os.path.isabs(host_path):
 +                host_path = os.path.join(home, host_path)
-+            host_path = os.path.normpath(host_path)
++            # realpath, so a symlink in the home directory cannot be used to
++            # hand the container something outside it
++            host_path = os.path.realpath(host_path)
++            # This runs as root and mounts into the container, so keep it to
++            # the session user's own home. Containment rather than ownership:
++            # Android chowns a folder to media_rw as soon as it takes it over,
++            # so an ownership test would pass on the first session and refuse
++            # the same folder on the second.
++            if host_path == home or \
++                    os.path.commonpath([home, host_path]) != home:
++                logging.warning("Not sharing " + host_path +
++                                ": not inside " + home)
++                continue
 +            if not os.path.isdir(host_path):
 +                logging.warning("Not sharing " + host_path + ": not a directory")
-+                continue
-+            if str(os.stat(host_path).st_uid) != session["user_id"]:
-+                logging.warning("Not sharing " + host_path +
-+                                ": not owned by the session user")
 +                continue
 +            folders.append((android_name, host_path))
 +        return folders
@@ -97,7 +108,7 @@ index 1b6ff49..b191200 100644
  def generate_session_lxc_config(args, session):
      nodes = []
      def make_entry(src, dist=None, mnt_type="none", options="rbind,create=file 0 0"):
-@@ -209,6 +279,11 @@ def generate_session_lxc_config(args, session):
+@@ -209,6 +290,11 @@ def generate_session_lxc_config(args, session):
      if not make_entry(session["waydroid_data"], "data", options="rbind 0 0"):
          raise OSError("Failed to bind userdata")
  
